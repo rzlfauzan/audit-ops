@@ -1062,13 +1062,30 @@ function showProgress(msg, pct){ // pct angka 0-100 = circular progress berisi p
   el.innerHTML = `<div class="pgc"><div class="pring ${det ? 'det' : 'ind'}"><svg viewBox="0 0 64 64" aria-hidden="true"><circle class="tr" cx="32" cy="32" r="27"/><circle class="fg" cx="32" cy="32" r="27" stroke-dasharray="${C}" stroke-dashoffset="${off}"/></svg>${det ? `<b>${Math.round(pct)}%</b>` : ''}</div><b class="pgm">${esc(msg)}</b></div>`;
 }
 function hideProgress(){ const el = document.getElementById('pg'); if (el) el.hidden = true; }
-function API(fn, ...args){
+/* percepatan: panggilan baca yang sama digabung (dedupe), hasilnya disimpan di memori; layar yang pernah dibuka tampil seketika lalu diperbarui diam-diam */
+const READ = new Set(['apiBootstrap', 'apiCapaOverview', 'apiCapaMine']), RC = new Map(), INF = new Map(), FRESH = 20000;
+const ckey = (fn, a) => fn + '|' + JSON.stringify(a), hasC = fn => RC.has(ckey(fn, []));
+const clone = v => JSON.parse(JSON.stringify(v));
+const calm = () => !document.querySelector('#layer .sheet, #layer2 .sheet') && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '');
+function apiRaw(fn, ...args){
   const p = new Promise((res, rej) => google.script.run
     .withSuccessHandler(res)
     .withFailureHandler(e => rej(new Error((e && e.message) || String(e) || 'Koneksi ke server gagal.')))[fn](...args));
   if (!LONG[fn]) return p;
   let shown = false; const t = setTimeout(() => { shown = true; PGD++; showProgress(LONG[fn]); }, 250); // proses singkat tidak berkedip
   return p.finally(() => { clearTimeout(t); if (shown && --PGD <= 0){ PGD = 0; hideProgress(); } });
+}
+function API(fn, ...args){
+  if (!READ.has(fn)){ RC.clear(); return apiRaw(fn, ...args).finally(() => RC.clear()); } // setelah menulis, cache dibuang
+  const k = ckey(fn, args); if (INF.has(k)) return INF.get(k).then(clone);
+  const p = apiRaw(fn, ...args).then(v => { RC.set(k, {v, t: Date.now()}); return v; }).finally(() => INF.delete(k));
+  INF.set(k, p); return p.then(clone);
+}
+async function apiSwr(fn, redraw){ // isi cache dipakai langsung; diperbarui di belakang layar bila sudah lewat 20 detik
+  const k = ckey(fn, []), c = RC.get(k);
+  if (!c) return API(fn);
+  if (Date.now() - c.t > FRESH) API(fn).then(v => { if (JSON.stringify(v) !== JSON.stringify(c.v)) redraw(); }).catch(() => {});
+  return clone(c.v);
 }
 
 /* ---------- state ---------- */
@@ -1205,8 +1222,8 @@ function navTo(v){ // klik menu: respons instan, jeda singkat dengan tulisan "Mo
   document.querySelectorAll('.nav a[data-v], .bnav a[data-v]').forEach(a => a.classList.toggle('on', a.dataset.v === v));
   if (v === 'dashboard') DB.open = null;
   try { navigator.vibrate && navigator.vibrate(6); } catch(_){}
-  loading(NAVMSG[v] || 'Membuka…'); window.scrollTo(0, 0);
-  setTimeout(() => { if (tok === NAVT) go(v); }, 450);
+  const warm = hasC('apiBootstrap'); if (!warm) loading(NAVMSG[v] || 'Membuka…'); window.scrollTo(0, 0);
+  setTimeout(() => { if (tok === NAVT) go(v); }, warm ? 0 : 150);
 }
 function failView(e, retry){
   $('#view').innerHTML = `<div class="err">${esc(e.message)}</div><div class="row" style="justify-content:flex-start"><button class="btn" id="retry" type="button">Coba lagi</button></div>`;
@@ -1233,10 +1250,11 @@ const glassTabs = (cur, nNow, nOld, attr) => `<div class="gtabs" role="tablist" 
   <button role="tab" type="button" class="${cur === 'now' ? 'on' : ''}" aria-selected="${cur === 'now'}" ${attr}="now">${IC_NOW}<span>Sedang berlangsung</span><em>${nNow}</em></button>
   <button role="tab" type="button" class="${cur === 'old' ? 'on' : ''}" aria-selected="${cur === 'old'}" ${attr}="old">${IC_OLD}<span>Audit Half Year</span><em>${nOld}</em></button></div>`;
 const selBox = (id, label, opts, val) => `<label class="sel"><span>${label}</span><select id="${id}">${opts.map(([k, l]) => `<option value="${esc(k)}" ${k === val ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+const redrawer = v => { let t = 0; return () => { clearTimeout(t); t = setTimeout(() => { if (S.view === v && calm()) ({dokumen:vDocs, dashboard:vDash, capa:vCapa})[v](); }, 50); }; };
 async function vDocs(){
-  loading('Memuat dokumen audit…');
+  if (!hasC('apiBootstrap')) loading('Memuat dokumen audit…');
   try { await drain(); } catch(e){}
-  try { const r = await API('apiBootstrap'); S.user = r.user; S.docs = r.docs; S.staff = r.staff || []; S.nextNo = r.nextNo; showUser(); setBadges(); }
+  try { const r = await apiSwr('apiBootstrap', redrawer('dokumen')); S.user = r.user; S.docs = r.docs; S.staff = r.staff || []; S.nextNo = r.nextNo; showUser(); setBadges(); }
   catch(e){ return failView(e, vDocs); }
   if (S.view !== 'dokumen') return;
   const byUpd = (a,b) => (b.upd||0) - (a.upd||0);
@@ -1963,9 +1981,9 @@ const deltaTxt = (cur, old) => { if (cur == null || old == null) return '';
   const d = (cur - old) * 100, s = Math.abs(d) < 0.05 ? 'eq' : d > 0 ? 'up' : 'dn';
   return `<span class="delta ${s}" title="Selisih dengan Audit Half Year 2026">${d > 0.05 ? '+' : d < -0.05 ? '\u2212' : '\u00b1'}${Math.abs(d).toFixed(1).replace('.', ',')} poin</span>`; };
 async function vDash(){
-  loading('Memuat dashboard\u2026');
+  if (!hasC('apiBootstrap')) loading('Memuat dashboard\u2026');
   try { await drain(); } catch(e){}
-  try { const r = await API('apiBootstrap'); S.user = r.user; S.docs = r.docs; S.staff = r.staff || []; S.nextNo = r.nextNo; showUser(); setBadges(); }
+  try { const r = await apiSwr('apiBootstrap', redrawer('dashboard')); S.user = r.user; S.docs = r.docs; S.staff = r.staff || []; S.nextNo = r.nextNo; showUser(); setBadges(); }
   catch(e){ return failView(e, vDash); }
   if (S.view !== 'dashboard') return;
   if (DB.per === 'now' && !S.docs.some(d => !isHist(d))) DB.per = 'old'; // belum ada audit baru: tampilkan arsip
@@ -2063,10 +2081,11 @@ function capaBadge(n){ ['#capaBadge', '#bnCapa'].forEach(id => { const el = $(id
 const pct1 = v => v == null ? '–' : Number(v).toFixed(1).replace('.', ',') + '%';
 const plus14 = () => { const t = new Date(); t.setDate(t.getDate() + 14); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
 async function vCapa(){
-  loading('Memuat CAPA…');
+  if (!(hasC('apiBootstrap') && hasC('apiCapaOverview') && hasC('apiCapaMine'))) loading('Memuat CAPA…');
   try { await drain(); } catch(e){}
   let ov, mine = [];
-  try { const r = await API('apiBootstrap'); S.user = r.user; S.docs = r.docs; S.staff = r.staff || []; S.nextNo = r.nextNo; showUser(); setBadges(); ov = await API('apiCapaOverview'); mine = await API('apiCapaMine'); capaBadge(mine.length); }
+  try { const rd = redrawer('capa'), [r, o, m] = await Promise.all([apiSwr('apiBootstrap', rd), apiSwr('apiCapaOverview', rd), apiSwr('apiCapaMine', rd)]);
+    S.user = r.user; S.docs = r.docs; S.staff = r.staff || []; S.nextNo = r.nextNo; showUser(); setBadges(); ov = o; mine = m; capaBadge(mine.length); }
   catch(e){ return failView(e, vCapa); }
   if (S.view !== 'capa') return;
   const mineDocs = new Set(mine.map(t => t.doc));
@@ -2107,7 +2126,7 @@ const ncList = () => { const out = [];
 async function vCapaDoc(){
   if (!CP.id) return go('capa');
   loading('Memuat CAPA dokumen…');
-  try { const g = await API('apiGetDoc', CP.id), l = await API('apiCapaList', CP.id); if (!S.user) S.user = l.user; CP.D = g.doc; CP.ans = g.ans; CP.items = l.items; CP.others = l.others; CP.people = l.people || []; }
+  try { const [g, l] = await Promise.all([API('apiGetDoc', CP.id), API('apiCapaList', CP.id)]); if (!S.user) S.user = l.user; CP.D = g.doc; CP.ans = g.ans; CP.items = l.items; CP.others = l.others; CP.people = l.people || []; }
   catch(e){ return failView(e, vCapaDoc); }
   if (S.view !== 'capadoc') return;
   drawCapaDoc();
@@ -2297,7 +2316,7 @@ function showUser(){ if (!S.user) return; $('#userEm').textContent = S.user.emai
   const w = canWrite(); $('#fab').hidden = !w; $('#bnav').classList.toggle('nofab', !w); }
 function setBadges(){ const n = S.docs.filter(d => !isHist(d) && d.status !== 'final').length; // jumlah dokumen yang masih draft
   ['#navBadge', '#bnBadge'].forEach(id => { const el = $(id); el.textContent = n; el.hidden = !n; });
-  API('apiCapaMine').then(m => capaBadge(m.length)).catch(() => {}); }
+  apiSwr('apiCapaMine', () => API('apiCapaMine').then(m => capaBadge(m.length)).catch(() => {})).then(m => capaBadge(m.length)).catch(() => {}); }
 function openAccount(){
   if (!S.user) return toast('Data akun belum dimuat. Coba lagi sebentar.');
   const role = {admin:'Admin', auditor:'Auditor'}[S.user.peran] || 'Hanya lihat';
@@ -2402,7 +2421,7 @@ function loginEnter(){
 }
 async function loginBoot(){
   loginShow('cek');
-  try { if (window.AUTH) await AUTH.ensure(window.__authShow); const r = await API('apiBootstrap'); S.user = r.user; S.docs = r.docs; S.staff = r.staff || []; S.nextNo = r.nextNo; }
+  try { const [, r] = await Promise.all([window.AUTH ? AUTH.ensure(window.__authShow) : 0, API('apiBootstrap')]);  S.user = r.user; S.docs = r.docs; S.staff = r.staff || []; S.nextNo = r.nextNo; }
   catch(e){ return loginShow('err', e); }
   if (loginDone() || window.AUTH) return loginEnter(); // di domain sendiri, kode email sudah cukup
   loginShow('ready');
