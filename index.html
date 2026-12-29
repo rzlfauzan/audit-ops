@@ -955,11 +955,12 @@ body::before{background:var(--bar)!important}
 .cc-legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:10px;font-size:12px;color:var(--muted)}.cc-legend b{color:var(--ink)}
 
 /* ===== tombol: oranye (amber) seperti SISI ===== */
-.btn.pri,.btn.solid,.btn.go,#nextSec,#backSvc,.lg-btn,.cel .btn,.btn.amber{background:var(--sun)!important;color:var(--ink)!important;border:0;box-shadow:none}
-.btn.pri:hover,.btn.solid:hover,.btn.go:hover,#nextSec:hover,#backSvc:hover,.lg-btn:hover,.btn.amber:hover{background:var(--sun2)!important;color:var(--ink)!important}
+.btn.pri,.btn.solid,.btn.go,#nextSec,#backSvc,.cel .btn,.btn.amber{background:var(--sun)!important;color:var(--ink)!important;border:0;box-shadow:none}
+.btn.pri:hover,.btn.solid:hover,.btn.go:hover,#nextSec:hover,#backSvc:hover,.btn.amber:hover{background:var(--sun2)!important;color:var(--ink)!important}
 .btn.pri:disabled,.btn.solid:disabled{background:var(--soft2)!important;color:var(--faint)!important}
 .btn.go::after{color:var(--ink)}
 .lg-btn{box-shadow:0 10px 22px -12px rgba(13,4,3,.45)}
+.lg-btn:hover{background:#2A1A17}  /* tombol masuk: hitam, bukan kuning seperti tombol lain */
 .cel{background:var(--ink);color:#fff}.cel .cb{background:var(--sun)}.cel .cb svg{stroke:var(--ink)}
 
 /* ===== tombol checklist C / NC / N/A: berbeda warna dan jelas saat dipilih ===== */
@@ -2369,7 +2370,7 @@ function loginShow(state, info, extra){
       try { await AUTH.verifyCode(OTP.email, c); OTP = { step: 'email', email: OTP.email, t: 0 }; }
       catch(e){ busy(go1, false); loginShow('otp', e); }
     };
-    go1.onclick = verify; ci.oninput = () => { ci.value = ci.value.replace(/\D/g, '').slice(0, 6); if (ci.value.length === 6) verify(); };
+    go1.onclick = verify; ci.oninput = () => { ci.value = ci.value.replace(/\D/g, '').slice(0, 6); }; ci.onkeydown = e => { if (e.key === 'Enter') verify(); }; // masuk hanya saat tombol atau Enter ditekan
     $('#otpBack').onclick = () => { OTP.step = 'email'; loginShow('otp'); };
     const left = () => Math.max(0, 30 - Math.floor((Date.now() - OTP.t) / 1000));
     const tick = () => { if (!rs.isConnected) return; const n = left(); rs.disabled = n > 0; rs.textContent = n ? `Kirim ulang kode (${n} dtk)` : 'Kirim ulang kode'; if (n) setTimeout(tick, 1000); };
