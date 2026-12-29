@@ -618,7 +618,7 @@ h1,h2,.ph h1,.hero2 b{font-weight:800;letter-spacing:-.035em}
 
 /* ===== bingkai canvas di layar lebar ===== */
 @media (min-width:1024px){
-  html{background:#E4E2DD;background-image:radial-gradient(rgba(13,4,3,.07) 1.2px,transparent 1.2px);background-size:18px 18px}
+  html{background:#E4E2DD;background-image:radial-gradient(rgba(13,4,3,.07) 1.2px,transparent 1.2px);background-size:18px 18px;overflow-y:auto}  /* body memakai overflow:clip (sudut bulat); tanpa ini aturan body diteruskan ke jendela dan dianggap hidden, sehingga halaman tidak bisa digulir */
   :root{--padx:32px}
   body{width:min(100% - 48px,1280px);min-height:calc(100dvh - 48px);margin:24px auto;background:var(--bg);border:2px solid #0D0403;border-radius:36px;box-shadow:0 30px 70px -30px rgba(13,4,3,.45);overflow:clip}
   body::before{display:none}
